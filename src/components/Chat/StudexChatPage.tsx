@@ -242,8 +242,8 @@ const StudexChatPage: React.FC = () => {
       {/* ── Sidebar ──────────────────────── */}
       <div
         className={[
-          'relative flex-shrink-0 flex flex-col h-full z-10 transition-all duration-200 w-full md:w-[300px]',
-          mobileSidebar ? 'md:flex' : 'w-0 overflow-hidden md:flex',
+          'relative flex-shrink-0 flex flex-col h-full z-10 transition-all duration-200',
+          mobileSidebar ? 'w-full md:w-[300px]' : 'w-0 overflow-hidden md:w-[300px]',
         ].join(' ')}
       >
         <ChatSidebar
