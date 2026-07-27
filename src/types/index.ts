@@ -3,6 +3,7 @@ export type CommunityAccessLevel = 'full' | 'partial' | 'read_only';
 
 export interface User {
   id: string;
+  supabaseId?: string;
   name: string;
   username: string;
   email: string;

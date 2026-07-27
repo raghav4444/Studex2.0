@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Search, UserPlus, Check, Users, Radio, Sparkles, MessageSquare } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
 
 const AVATAR_COLORS = [
   'from-indigo-500 to-purple-600',
@@ -47,16 +48,23 @@ export const UsersPanel: React.FC<UsersPanelProps> = ({
   const timerRef = useRef<ReturnType<typeof setTimeout>>();
 
   const fetchUsers = useCallback(async (q: string, p: number, signal: AbortSignal) => {
-    const serverUrl = (window as any).__ENV__?.VITE_API_URL || 'http://localhost:3001';
-    const params = new URLSearchParams({
-      page: String(p),
-      limit: '20',
-      ...(q.trim() && q.trim().length >= 1 ? { q: q.trim() } : {}),
-    });
-    const res = await fetch(`${serverUrl}/api/users?${params}&supabaseId=${currentUserId}`, { signal });
-    if (!res.ok) throw new Error('Failed');
-    const data = await res.json();
-    return Array.isArray(data) ? data : (data.users || []);
+    let query = supabase.from('profiles').select('*').neq('user_id', currentUserId).limit(50);
+    if (q.trim()) {
+      query = supabase.from('profiles').select('*').or(`name.ilike.%${q}%,username.ilike.%${q}%,email.ilike.%${q}%`).neq('user_id', currentUserId).limit(50);
+    }
+    const { data } = await query;
+    return (data || []).map((p: any) => ({
+      _id: p.id,
+      supabaseId: p.user_id,
+      name: p.name,
+      username: p.username || p.email?.split('@')[0] || p.name.toLowerCase().replace(/\s+/g, ''),
+      avatar: p.avatar_url || '',
+      college: p.college,
+      isOnline: p.is_online || false,
+      lastSeen: p.last_seen ? new Date(p.last_seen) : undefined,
+      isFriend: false,
+      hasSentRequest: false,
+    }));
   }, [currentUserId]);
 
   // Initial load

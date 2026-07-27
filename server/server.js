@@ -9,6 +9,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
+import { createClient } from '@supabase/supabase-js';
 
 import User from './models/User.js';
 import Message from './models/Message.js';
@@ -16,24 +17,39 @@ import Channel from './models/Channel.js';
 
 dotenv.config();
 
+// ─── Supabase Client (queries profiles from Supabase DB) ────
+const supabase = createClient(
+  process.env.VITE_SUPABASE_URL || '',
+  process.env.VITE_SUPABASE_ANON_KEY || ''
+);
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // ─── App Setup ──────────────────────────────────────────
 const app = express();
 const httpServer = createServer(app);
 
+// ─── CORS Configuration (allows dev + prod origins) ────
+const allowedOrigins = [
+  process.env.FRONTEND_URL,
+  'http://localhost:5173',
+  'http://localhost:3000',
+].filter(Boolean);
+
+function originCheck(origin, callback) {
+  if (!origin) return callback(null, true);
+  if (allowedOrigins.includes(origin)) return callback(null, true);
+  callback(null, false);
+}
+
 const io = new Server(httpServer, {
-  cors: {
-    origin: process.env.FRONTEND_URL || 'http://localhost:5173',
-    methods: ['GET', 'POST'],
-    credentials: true,
-  },
+  cors: { origin: originCheck, methods: ['GET', 'POST'], credentials: true },
   pingTimeout: 60000,
   pingInterval: 25000,
 });
 
 // ─── Middleware ─────────────────────────────────────────
-app.use(cors({ origin: process.env.FRONTEND_URL || 'http://localhost:5173', credentials: true }));
+app.use(cors({ origin: originCheck, credentials: true }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -94,8 +110,20 @@ const getUser = async (supabaseId) => {
 };
 
 const getUserFriends = async (supabaseId) => {
-  const user = await User.findOne({ supabaseId }).populate('friends', '_id name username avatar college branch year isOnline lastSeen isVerified');
-  return user?.friends || [];
+  const user = await User.findOne({ supabaseId }).populate('friends', '_id name username avatar college branch year isOnline lastSeen isVerified').lean();
+  return (user?.friends || []).map(f => ({
+    _id: String(f._id),
+    supabaseId: f.supabaseId,
+    name: f.name,
+    username: f.username,
+    avatar: f.avatar,
+    college: f.college,
+    branch: f.branch,
+    year: f.year,
+    isOnline: f.isOnline,
+    lastSeen: f.lastSeen,
+    isVerified: f.isVerified,
+  }));
 };
 
 const getUserConversations = async (supabaseId) => {
@@ -109,7 +137,7 @@ const getUserConversations = async (supabaseId) => {
 
   const conversations = [];
   for (const partnerId of partnerIds) {
-    const partner = await User.findOne({ supabaseId: partnerId }).select('_id supabaseId name username avatar college branch year isOnline lastSeen isVerified');
+    const partner = await User.findOne({ supabaseId: partnerId }).select('_id supabaseId name username avatar college branch year isOnline lastSeen isVerified').lean();
     if (!partner) continue;
 
     const lastMessage = await Message.findOne({
@@ -119,7 +147,7 @@ const getUserConversations = async (supabaseId) => {
       ],
       isDeleted: false,
       type: { $ne: 'system' },
-    }).sort({ createdAt: -1 });
+    }).sort({ createdAt: -1 }).lean();
 
     const unreadCount = await Message.countDocuments({
       senderId: partnerId,
@@ -189,14 +217,14 @@ const getUserChannels = async (supabaseId) => {
     .select('_id name description isPrivate createdBy createdAt members admins')
     .lean();
 
-  return channels.map(c => {
-    const lastMsg = Message.findOne(
+  return await Promise.all(channels.map(async c => {
+    const lastMsg = await Message.findOne(
       { channelId: String(c._id), type: { $ne: 'system' }, isDeleted: false },
       { text: 1, type: 1, createdAt: 1, senderId: 1 }
     ).sort({ createdAt: -1 }).lean();
 
     return { ...c, lastMessage: lastMsg };
-  });
+  }));
 };
 
 const getChannelHistory = async (channelId, page = 1, limit = 50) => {
@@ -292,6 +320,7 @@ app.get('/api/users/:supabaseId', async (req, res) => {
 app.get('/api/users', async (req, res) => {
   try {
     const { q, supabaseId } = req.query;
+    console.log('[API /api/users] q:', q, '| supabaseId:', supabaseId);
     const limit = Math.min(Number(req.query.limit) || 12, 20);
 
     let users = [];
@@ -305,7 +334,7 @@ app.get('/api/users', async (req, res) => {
         .select('_id supabaseId name username avatar college branch year isOnline lastSeen isVerified friends sentRequests')
         .lean();
 
-      // Strategy 2: Prefix match on username and name
+      // Strategy 2: Prefix match on username, name, and email
       const prefixUsers = await User.find({
         _id: { $ne: exact?._id },
         $and: [
@@ -313,12 +342,13 @@ app.get('/api/users', async (req, res) => {
             $or: [
               { username: { $regex: `^${query}`, $options: 'i' } },
               { name: { $regex: `^${query}`, $options: 'i' } },
+              { email: { $regex: `^${query}`, $options: 'i' } },
             ],
           },
           { supabaseId: { $ne: supabaseId } }, // exclude current user
         ],
       })
-        .select('_id supabaseId name username avatar college branch year isOnline lastSeen isVerified friends sentRequests')
+        .select('_id supabaseId name username email avatar college branch year isOnline lastSeen isVerified friends sentRequests')
         .limit(limit)
         .lean();
 
@@ -332,9 +362,10 @@ app.get('/api/users', async (req, res) => {
           $or: [
             { username: { $regex: query, $options: 'i' } },
             { name: { $regex: query, $options: 'i' } },
+            { email: { $regex: query, $options: 'i' } },
           ],
         })
-          .select('_id supabaseId name username avatar college branch year isOnline lastSeen isVerified friends sentRequests')
+          .select('_id supabaseId name username email avatar college branch year isOnline lastSeen isVerified friends sentRequests')
           .limit(remaining)
           .lean();
       }
@@ -389,6 +420,28 @@ isSentByOther: currentUser?.friendRequests?.some((r) =>
     res.json({ users, total: users.length });
   } catch (err) {
     console.error('/api/users error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Get ALL users (for People tab — simple & reliable)
+app.get('/api/users/all', async (req, res) => {
+  try {
+    const { excludeSupabaseId } = req.query;
+    const limit = Math.min(Number(req.query.limit) || 100, 200);
+
+    // Build query: exclude current user if provided
+    const query = excludeSupabaseId ? { supabaseId: { $ne: excludeSupabaseId } } : {};
+
+    const users = await User.find(query)
+      .select('_id supabaseId name username avatar college branch year isOnline lastSeen isVerified')
+      .sort({ isOnline: -1, lastSeen: -1 })
+      .limit(limit)
+      .lean();
+
+    res.json({ users, total: users.length });
+  } catch (err) {
+    console.error('/api/users/all error:', err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -573,10 +626,24 @@ io.on('connection', async (socket) => {
       // Set online
       await setUserOnline(supabaseId, true);
 
-      // Get or create user
+      // Get or create user (atomic upsert to prevent race conditions)
       let user = await getUser(supabaseId);
       if (!user) {
-        user = await User.create({ supabaseId, name: 'User', username: `user_${supabaseId.slice(0, 8)}`, email: `${supabaseId}@placeholder.com`, college: 'Unknown', branch: 'Unknown', year: 1 });
+        user = await User.findOneAndUpdate(
+          { supabaseId },
+          {
+            $setOnInsert: {
+              supabaseId,
+              name: 'User',
+              username: `user_${supabaseId.slice(0, 8)}`,
+              email: `${supabaseId}@placeholder.com`,
+              college: 'Unknown',
+              branch: 'Unknown',
+              year: 1,
+            },
+          },
+          { upsert: true, new: true, setDefaultsOnInsert: true }
+        );
       }
 
       // Join a private room for this user

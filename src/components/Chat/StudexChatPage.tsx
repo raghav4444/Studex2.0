@@ -1,10 +1,30 @@
 import React, { useState, useCallback } from 'react';
 import { useStudexChat, StudexUser, StudexConversation, StudexChannel, ChannelMessage } from '../../hooks/useStudexChat';
 import { useAuth } from '../AuthProvider';
+import { supabase } from '../../lib/supabase';
 import ParticleCanvas from './ParticleCanvas';
 import ChatSidebar from './ChatSidebar';
 import ChatWindow from './ChatWindow';
 import { MessageSquare, Hash, Users, Sparkles, Globe } from 'lucide-react';
+
+function mapProfileToUser(p: any): StudexUser {
+  return {
+    _id: p.id,
+    supabaseId: p.user_id,
+    name: p.name,
+    username: p.username || p.email?.split('@')[0] || p.name.toLowerCase().replace(/\s+/g, ''),
+    avatar: p.avatar_url || '',
+    college: p.college,
+    branch: p.branch,
+    year: p.year,
+    isOnline: p.is_online || false,
+    lastSeen: p.last_seen ? new Date(p.last_seen) : undefined,
+    isVerified: p.is_verified,
+    bio: p.bio || '',
+    isAnonymous: p.is_anonymous,
+    accessLevel: p.access_level,
+  };
+}
 
 const StudexChatPage: React.FC = () => {
   const { user } = useAuth();
@@ -42,6 +62,8 @@ const StudexChatPage: React.FC = () => {
     createChannel,
     addChannelToList,
     leaveChannelView,
+    stopTyping,
+    stopChannelTyping,
   } = useStudexChat();
 
   const [mobileSidebar, setMobileSidebar] = useState(true);
@@ -65,14 +87,13 @@ const StudexChatPage: React.FC = () => {
   }, [selectChannel]);
 
   const handleCreateChannel = useCallback(async (name: string, description: string, isPrivate: boolean) => {
-    const result = await createChannel(name, description, isPrivate);
-
-    if (result?.channel) {
+    const channel = await createChannel(name, description, isPrivate);
+    if (channel) {
       const newChannel: StudexChannel = {
-        ...result.channel,
-        memberCount: result.channel.memberCount ?? 1,
+        ...channel,
+        memberCount: channel.memberCount || 1,
         isMember: true,
-        createdAt: new Date(result.channel.createdAt),
+        createdAt: new Date(channel.createdAt),
       };
 
       addChannelToList(newChannel);
@@ -116,31 +137,39 @@ const StudexChatPage: React.FC = () => {
   // ═══════════════════════════════════════════════════════
 
   const handleSelectDM = useCallback(async (conv: StudexConversation) => {
+    if (!conv.partner) return;
     setMobileSidebar(false);
     setActiveView({ type: 'dm', conversation: conv });
     await startOrSelectConversation(conv.partner);
   }, [setActiveView, startOrSelectConversation]);
 
+  const currentSupabaseId = user?.supabaseId || user?.id || '';
+
   const handleSearchUser = useCallback(async (query: string): Promise<StudexUser[]> => {
     if (!query.trim() || query.length < 2) return [];
     try {
-      const serverUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
-      const res = await fetch(
-        `${serverUrl}/api/users?q=${encodeURIComponent(query)}&supabaseId=${user?.supabaseId || ''}&limit=12`
-      );
-      if (!res.ok) return [];
-      const data = await res.json();
-      return data.users || data || [];
+      const { data } = await supabase
+        .from('profiles')
+        .select('*')
+        .or(`name.ilike.%${query}%,username.ilike.%${query}%,email.ilike.%${query}%`)
+        .limit(12);
+      return (data || []).map(mapProfileToUser);
     } catch { return []; }
-  }, [user?.supabaseId]);
+  }, []);
 
   const handleNewDM = useCallback(async (userId: string) => {
-    const conv = conversations.find(c => (c.partner.supabaseId || (c.partner as any)._id) === userId);
-    if (conv) {
-      await handleSelectDM(conv);
+    const existing = conversations.find(c => {
+      const partnerId = c.partner?.supabaseId || c.partner?._id;
+      return partnerId === userId;
+    });
+    if (existing) {
+      await handleSelectDM(existing);
       return;
     }
-    await startOrSelectConversation({ _id: userId, supabaseId: userId } as any);
+    const { data: profile } = await supabase.from('profiles').select('*').eq('user_id', userId).maybeSingle();
+    if (profile) {
+      await startOrSelectConversation(mapProfileToUser(profile));
+    }
   }, [conversations, handleSelectDM, startOrSelectConversation]);
 
   const handleBack = () => {
@@ -153,8 +182,9 @@ const StudexChatPage: React.FC = () => {
     if (activeView.type === 'channel') {
       return channelMessages.get(activeView.channel._id) || [];
     } else {
-      const key = activeView.conversation.partner.supabaseId || (activeView.conversation.partner as any)._id as string;
-      return allMessages.get(key) || [];
+      const partnerId = activeView.conversation.partner?.supabaseId || (activeView.conversation.partner as any)?._id;
+      if (!partnerId) return [];
+      return allMessages.get(partnerId) || [];
     }
   };
 
@@ -164,8 +194,9 @@ const StudexChatPage: React.FC = () => {
       const t = channelTyping[activeView.channel._id];
       return t ? { username: t.username } : undefined;
     }
-    const key = activeView.conversation.partner.supabaseId || (activeView.conversation.partner as any)._id;
-    return typing[key];
+    const partnerId = activeView.conversation.partner?.supabaseId || (activeView.conversation.partner as any)?._id;
+    if (!partnerId) return undefined;
+    return typing[partnerId];
   };
 
   const getHasMore = () => {
@@ -223,6 +254,7 @@ const StudexChatPage: React.FC = () => {
           friendRequests={friendRequests}
           activeView={activeView}
           onlineUsers={onlineUsers}
+          currentUserId={user?.supabaseId || user?.id || ''}
           typing={typing}
           connected={connected}
           onSelectChannel={handleSelectChannel}
@@ -260,21 +292,44 @@ const StudexChatPage: React.FC = () => {
                 (window as any).__channelPage = page;
                 loadMoreChannelHistory(activeView.channel._id, page);
               } else {
-                const key = activeView.conversation.partner.supabaseId || (activeView.conversation.partner as any)._id;
+                const partnerId = activeView.conversation.partner?.supabaseId || (activeView.conversation.partner as any)?._id;
+                if (!partnerId) return;
                 const page = ((window as any).__dmPage || 1) + 1;
                 (window as any).__dmPage = page;
-                loadHistory(key, page);
+                loadHistory(partnerId, page);
               }
             }}
             onMarkRead={() => {
               if (activeView?.type === 'channel') markRead(activeView.channel._id);
-              else markRead(activeView.conversation.partner.supabaseId || (activeView.conversation.partner as any)._id);
+              else {
+                const partnerId = activeView.conversation.partner?.supabaseId || (activeView.conversation.partner as any)?._id;
+                if (partnerId) markRead(partnerId);
+              }
             }}
             onReact={handleReact}
             onDelete={deleteMessage}
             onTyping={() => {
-              if (activeView?.type === 'channel') sendChannelTyping(user?.username || 'User');
-              else sendTypingIndicator(activeView.conversation.partner.supabaseId || (activeView.conversation.partner as any)._id, user?.username || 'User');
+              if (activeView?.type === 'channel') sendChannelTyping(user?.username || 'User', activeView.channel._id);
+              else {
+                const partnerId = activeView.conversation.partner?.supabaseId || (activeView.conversation.partner as any)?._id;
+                if (partnerId) sendTypingIndicator(partnerId, user?.username || 'User');
+              }
+            }}
+            onTypingStart={() => {
+              if (activeView?.type === 'channel') sendChannelTyping(user?.username || 'User', activeView.channel._id);
+              else {
+                const partnerId = activeView.conversation.partner?.supabaseId || (activeView.conversation.partner as any)?._id;
+                if (partnerId) sendTypingIndicator(partnerId, user?.username || 'User');
+              }
+            }}
+            onStopTyping={() => {
+              if (activeView?.type !== 'channel') {
+                const partnerId = activeView.conversation.partner?.supabaseId || (activeView.conversation.partner as any)?._id;
+                if (partnerId) stopTyping(partnerId);
+              }
+            }}
+            onStopChannelTyping={() => {
+              if (activeView?.type === 'channel') stopChannelTyping(activeView.channel._id);
             }}
             onBack={handleBack}
           />

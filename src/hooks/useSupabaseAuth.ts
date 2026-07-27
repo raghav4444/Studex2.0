@@ -189,6 +189,7 @@ export const useSupabaseAuth = () => {
 
         const user: User = {
           id: profile.id,
+          supabaseId: authUser.id,
           name: formatDisplayName(profile.name, profile.email),
           username: profile.username || formatDisplayName(profile.name, profile.email).toLowerCase().replace(/\s+/g, ''),
           email: profile.email,
@@ -228,6 +229,7 @@ export const useSupabaseAuth = () => {
     
     const fallbackUser: User = {
       id: "fallback-" + authUser.id,
+      supabaseId: authUser.id,
       name: formatDisplayName(undefined, authUser.email),
       username: formatDisplayName(undefined, authUser.email).toLowerCase().replace(/\s+/g, ''),
       email: authUser.email || "",
