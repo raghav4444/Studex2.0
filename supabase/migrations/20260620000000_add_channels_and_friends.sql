@@ -78,9 +78,7 @@ CREATE TABLE IF NOT EXISTS typing_indicators (
   target_user_id uuid REFERENCES auth.users(id) ON DELETE CASCADE,
   channel_id uuid REFERENCES channels(id) ON DELETE CASCADE,
   username text NOT NULL,
-  created_at timestamptz DEFAULT now(),
-  UNIQUE(user_id, target_user_id),
-  UNIQUE(user_id, channel_id)
+  created_at timestamptz DEFAULT now()
 );
 
 -- Indexes

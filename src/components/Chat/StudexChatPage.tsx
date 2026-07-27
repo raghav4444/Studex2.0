@@ -182,9 +182,7 @@ const StudexChatPage: React.FC = () => {
     if (activeView.type === 'channel') {
       return channelMessages.get(activeView.channel._id) || [];
     } else {
-      const partnerId = activeView.conversation.partner?.supabaseId || (activeView.conversation.partner as any)?._id;
-      if (!partnerId) return [];
-      return allMessages.get(partnerId) || [];
+      return allMessages.get(activeView.conversation._id) || [];
     }
   };
 
