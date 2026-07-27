@@ -177,15 +177,14 @@ ALTER TABLE profiles ALTER COLUMN username SET NOT NULL;
 CREATE OR REPLACE FUNCTION update_last_seen()
 RETURNS TRIGGER AS $$
 BEGIN
-  UPDATE profiles 
-  SET last_seen = now() 
-  WHERE user_id = auth.uid();
+  NEW.last_seen := now();
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
 -- Trigger to update last_seen when user performs any action
+DROP TRIGGER IF EXISTS update_user_last_seen ON profiles;
 CREATE TRIGGER update_user_last_seen
-  AFTER INSERT OR UPDATE ON profiles
+  BEFORE UPDATE ON profiles
   FOR EACH ROW
   EXECUTE FUNCTION update_last_seen();

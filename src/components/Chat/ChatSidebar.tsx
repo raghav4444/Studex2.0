@@ -17,6 +17,7 @@ interface ChatSidebarProps {
   connected: boolean;
   onSelectChannel: (channel: StudexChannel) => void;
   onSelectDM: (conv: StudexConversation) => void;
+  currentUserId: string;
   onSearchUser: (query: string) => Promise<StudexUser[]>;
   onSendFriendRequest: (userId: string) => void;
   onAcceptFriend: (userId: string, req: FriendRequest) => void;
@@ -42,6 +43,7 @@ const DMItem: React.FC<{
   onSelect: () => void;
 }> = ({ conversation, onSelect, isActive }) => {
   const partner = conversation.partner;
+  if (!partner) return null;
   const colorIdx = Math.abs(partner.username?.charCodeAt(0) || 0) % AVATAR_COLORS.length;
   const color = AVATAR_COLORS[colorIdx];
 
@@ -82,7 +84,7 @@ const DMItem: React.FC<{
 // ── Main Sidebar ─────────────────────────────────────────────
 export const ChatSidebar: React.FC<ChatSidebarProps> = ({
   conversations, channels, friends, friendRequests,
-  activeView, connected, typing, onlineUsers,
+  activeView, connected, typing, onlineUsers, currentUserId,
   onSelectChannel, onSelectDM, onSearchUser,
   onSendFriendRequest, onAcceptFriend, onRejectFriend, onUnfriend,
   onCreateChannel, onNewDM,
@@ -99,7 +101,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
     onlineUsers.some(o => (o._id || o.supabaseId) === (user._id || user.supabaseId)), [onlineUsers]);
 
   const activeChannelId = activeView?.type === 'channel' ? activeView.channel._id : null;
-  const activeDMId = activeView?.type === 'dm'
+  const activeDMId = activeView?.type === 'dm' && activeView.conversation.partner
     ? (activeView.conversation.partner.supabaseId || (activeView.conversation.partner as any)._id)
     : null;
 
@@ -316,14 +318,18 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
             </div>
             {dmsOpen && (
               <div className="space-y-1">
-                {conversations.length > 0 ? conversations.map(conv => (
-                  <DMItem
-                    key={(conv.partner.supabaseId || (conv.partner as any)._id) as string}
-                    conversation={conv}
-                    isActive={activeDMId === (conv.partner.supabaseId || (conv.partner as any)._id)}
-                    onSelect={() => onSelectDM(conv)}
-                  />
-                )) : (
+                {conversations.length > 0 ? conversations.map(conv => {
+                  const partnerId = conv.partner?.supabaseId || (conv.partner as any)?._id;
+                  if (!partnerId) return null;
+                  return (
+                    <DMItem
+                      key={partnerId as string}
+                      conversation={conv}
+                      isActive={activeDMId === partnerId}
+                      onSelect={() => onSelectDM(conv)}
+                    />
+                  );
+                }) : (
                   <div className="p-4 text-center">
                     <MessageSquare className="w-8 h-8 text-gray-700 mx-auto mb-2" />
                     <p className="text-gray-600 text-xs mb-3">No conversations yet</p>
@@ -343,7 +349,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
         {/* People tab */}
         {activeTab === 'people' && (
           <UsersPanel
-            currentUserId={(onlineUsers[0] as any)?.supabaseId || ''}
+            currentUserId={currentUserId}
             onStartDM={(userId) => { onNewDM(userId); setActiveTab('dms'); }}
             onSendFriendRequest={onSendFriendRequest}
             onlineUsers={onlineUsers}

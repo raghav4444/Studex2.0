@@ -100,12 +100,13 @@ export const DMSection: React.FC<{
       {open && (
         <div className="space-y-0.5 px-2">
           {conversations.map(conv => {
-            const id = conv.partner.supabaseId || (conv.partner as any)._id;
-            const isActive = activeType === 'dm' && activeId === id;
+            const partnerId = conv.partner?.supabaseId || (conv.partner as any)?._id;
+            if (!partnerId) return null;
+            const isActive = activeType === 'dm' && activeId === partnerId;
             return (
               <button
-                key={id}
-                onClick={() => onSelect(id)}
+                key={partnerId}
+                onClick={() => onSelect(partnerId)}
                 className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-sm transition group ${
                   isActive ? 'bg-indigo-500/20 text-indigo-300 font-medium' : 'text-gray-400 hover:text-white hover:bg-white/[0.04]'
                 }`}

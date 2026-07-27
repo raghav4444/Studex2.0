@@ -2,12 +2,11 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   ArrowLeft, MoreVertical, Check, CheckCheck, Smile, Send,
   Image, Paperclip, Repeat2, Trash2, X, Hash, Lock, Users,
-  MessageSquare, Sparkles
+  MessageSquare
 } from 'lucide-react';
 import {
   ActiveView, ChannelMessage, StudexMessage,
 } from '../../hooks/useStudexChat';
-import { socketService } from '../../lib/socketService';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '🔥', '👍', '👎'];
 
@@ -24,6 +23,9 @@ interface ChatWindowProps {
   onReact: (messageId: string, emoji: string, action: 'add' | 'remove') => void;
   onDelete: (messageId: string) => void;
   onTyping: () => void;
+  onTypingStart?: () => void;
+  onStopTyping?: () => void;
+  onStopChannelTyping?: () => void;
   onBack: () => void;
 }
 
@@ -38,7 +40,8 @@ const AVATAR_COLORS = [
 
 const ChatWindow: React.FC<ChatWindowProps> = ({
   activeView, messages, typing, currentUserId, loading, hasMore,
-  onSendMessage, onLoadMore, onMarkRead, onReact, onDelete, onTyping, onBack,
+  onSendMessage, onLoadMore, onMarkRead, onReact, onDelete, onTyping,
+  onTypingStart, onStopTyping, onStopChannelTyping, onBack,
 }) => {
   const isDM = activeView?.type === 'dm';
   const isChannel = activeView?.type === 'channel';
@@ -48,10 +51,6 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
   const [newMessage, setNewMessage] = useState('');
   const [replyTo, setReplyTo] = useState<StudexMessage | ChannelMessage | null>(null);
   const [images, setImages] = useState<{ file: File; preview: string }[]>([]);
-  const [showGifSearch, setShowGifSearch] = useState(false);
-  const [gifQuery, setGifQuery] = useState('hello');
-  const [gifs, setGifs] = useState<any[]>([]);
-  const [searchingGifs, setSearchingGifs] = useState(false);
   const [showReactionMenu, setShowReactionMenu] = useState<string | null>(null);
   const [showImagePreview, setShowImagePreview] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -60,7 +59,6 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout>>();
   const isTypingRef = useRef(false);
-  const typingUsername = isDM ? (partner?.username || 'User') : (channel?.name || 'Someone');
 
   // ── Scroll ───────────────────────────────────────────────
   useEffect(() => {
@@ -81,23 +79,10 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
     }
   }, [activeView, messages.length]);
 
-  // ── GIF search ───────────────────────────────────────────
-  useEffect(() => {
-    if (!showGifSearch || !gifQuery) return;
-    const t = setTimeout(async () => {
-      setSearchingGifs(true);
-      try { setGifs((await socketService.searchGifs(gifQuery)).results || []); }
-      catch { setGifs([]); }
-      setSearchingGifs(false);
-    }, 350);
-    return () => clearTimeout(t);
-  }, [gifQuery, showGifSearch]);
-
   // ── Send ────────────────────────────────────────────────
   const handleSend = () => {
     const trimmed = newMessage.trim();
     if (!trimmed && images.length === 0) return;
-    console.log('[Chat] Sending message to channel:', channel?._id, 'text:', trimmed);
     onSendMessage(trimmed).catch((err: any) => {
       console.error('[Chat] Send failed:', err?.message);
       return;
@@ -105,12 +90,11 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
     setNewMessage('');
     setReplyTo(null);
     setImages([]);
-    setShowGifSearch(false);
     isTypingRef.current = false;
-    if (isDM) {
-      socketService.stopTyping(currentUserId, partner?.supabaseId || '');
-    } else if (isChannel) {
-      socketService.stopChannelTyping(currentUserId, channel?._id || '');
+    if (isChannel) {
+      onStopChannelTyping?.();
+    } else {
+      onStopTyping?.();
     }
   };
 
@@ -122,14 +106,20 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
     }
     if (!isTypingRef.current) {
       isTypingRef.current = true;
-      if (isChannel) socketService.sendChannelTyping(currentUserId, typingUsername, channel?._id || '');
-      else if (isDM) socketService.sendTyping(currentUserId, partner?.supabaseId || '', typingUsername);
+      if (isChannel) {
+        onTypingStart?.();
+      } else if (isDM) {
+        onTypingStart?.();
+      }
     }
     clearTimeout(typingTimer.current);
     typingTimer.current = setTimeout(() => {
       isTypingRef.current = false;
-      if (isChannel) socketService.stopChannelTyping(currentUserId, channel?._id || '');
-      else if (isDM) socketService.stopTyping(currentUserId, partner?.supabaseId || '');
+      if (isChannel) {
+        onStopChannelTyping?.();
+      } else {
+        onStopTyping?.();
+      }
     }, 2000);
     onTyping();
   };
@@ -140,12 +130,6 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
       reader.onload = ev => setImages(prev => [...prev, { file, preview: ev.target!.result as string }]);
       reader.readAsDataURL(file);
     });
-  };
-
-  const handleGifSelect = (gif: any) => {
-    onSendMessage(gif.title || 'GIF', 'gif', gif.url);
-    setShowGifSearch(false);
-    setGifQuery('hello');
   };
 
   const myReaction = (msg: any) => {
@@ -443,47 +427,6 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
         </div>
       )}
 
-      {/* ── GIF Picker ───────────────────────────── */}
-      {showGifSearch && (
-        <div className="px-4 py-3 bg-[#0d1016] border-t border-white/5">
-          <div className="flex items-center gap-2 mb-2">
-            <div className="relative flex-1">
-              <Sparkles className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-pink-400" />
-              <input
-                autoFocus
-                value={gifQuery}
-                onChange={e => setGifQuery(e.target.value)}
-                placeholder="Search GIFs..."
-                className="w-full pl-10 pr-10 py-2 bg-white/[0.04] border border-white/10 rounded-xl text-white text-sm placeholder-gray-600 focus:border-blue-500/50 focus:outline-none transition"
-              />
-            </div>
-            <button
-              onClick={() => setShowGifSearch(false)}
-              className="p-2 hover:bg-white/5 rounded-xl transition"
-            >
-              <X className="w-4 h-4 text-gray-500" />
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto scrollbar-thin scrollbar-thumb-white/10">
-            {searchingGifs ? (
-              <p className="text-gray-500 text-xs py-2 w-full text-center">Searching...</p>
-            ) : gifs.length > 0 ? (
-              gifs.slice(0, 16).map(g => (
-                <button
-                  key={g.id}
-                  onClick={() => handleGifSelect(g)}
-                  className="w-16 h-16 rounded-lg overflow-hidden hover:ring-2 ring-blue-500 transition hover:scale-105"
-                >
-                  <img src={g.preview || g.url} alt={g.title} className="w-full h-full object-cover" />
-                </button>
-              ))
-            ) : (
-              <p className="text-gray-600 text-xs py-2 w-full text-center">No GIFs found</p>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* ── Input ──────────────────────────────── */}
       <div className="p-3 sm:p-4 border-t border-white/[0.06] bg-[#0b0e14]/80 backdrop-blur-xl">
         <div className="flex items-end gap-2">
@@ -500,13 +443,6 @@ const ChatWindow: React.FC<ChatWindowProps> = ({
             title="Attach file"
           >
             <Paperclip className="w-5 h-5" />
-          </button>
-          <button
-            onClick={() => setShowGifSearch(!showGifSearch)}
-            className="p-2.5 hover:bg-white/5 rounded-xl text-gray-500 hover:text-pink-400 transition"
-            title="Search GIF"
-          >
-            <span className="text-xs font-bold bg-gradient-to-r from-pink-500 to-purple-500 bg-clip-text text-transparent">GIF</span>
           </button>
           <div className="flex-1">
             <textarea
