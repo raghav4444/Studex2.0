@@ -384,13 +384,15 @@ export const useSupabaseAuth = () => {
     if (!user) return;
 
     try {
-      await supabase.from("profiles").update({
-        name: updates.name,
-        bio: updates.bio,
-        skills: updates.skills,
-        is_anonymous: updates.isAnonymous,
+      const updateData: Record<string, unknown> = {
         updated_at: new Date().toISOString(),
-      });
+      };
+      if (updates.name !== undefined) updateData.name = updates.name;
+      if (updates.bio !== undefined) updateData.bio = updates.bio;
+      if (updates.skills !== undefined) updateData.skills = updates.skills;
+      if (updates.isAnonymous !== undefined) updateData.is_anonymous = updates.isAnonymous;
+      
+      await supabase.from("profiles").update(updateData).eq('user_id', user.supabaseId || user.id);
     } catch (error: unknown) {
       if (error instanceof Error) {
         throw new Error(error.message || "Failed to update profile");
@@ -398,7 +400,6 @@ export const useSupabaseAuth = () => {
       throw new Error("Failed to update profile");
     }
 
-    // Update local state
     setUser({ ...user, ...updates });
   };
 

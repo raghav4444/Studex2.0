@@ -208,13 +208,14 @@ const StudexChatPage: React.FC = () => {
   };
 
   const handleSendMessage = useCallback(async (text: string, type?: string, imageUrl?: string, replyTo?: any) => {
-    if (activeView?.type === 'channel') {
-      const res = await sendChannelMessage(text, type, imageUrl, replyTo);
+    if (!activeView) return;
+    if (activeView.type === 'channel') {
+      const res = await sendChannelMessage(activeView.channel._id, text, type, imageUrl, replyTo);
       if (res?.status === 'error') {
         console.error('Failed to send channel message:', res.message);
       }
-    } else {
-      await sendMessage(text, type, imageUrl, replyTo);
+    } else if (activeView.type === 'dm' && activeView.conversation._id) {
+      await sendMessage(activeView.conversation._id, text, type, imageUrl, replyTo);
     }
   }, [activeView, sendMessage, sendChannelMessage]);
 

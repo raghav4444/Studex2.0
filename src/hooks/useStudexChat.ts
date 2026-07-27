@@ -628,31 +628,31 @@ export const useStudexChat = () => {
     }
   }, [supabaseId]);
 
-  const sendTypingIndicator = useCallback(async (recipientId: string, username: string) => {
+  const sendTypingIndicator = useCallback(async (recipientId: string, _username: string) => {
     if (!supabaseId) return;
     try {
-      await supabase.from('typing_indicators').upsert({
+      await supabase.from('typing_indicators').insert({
         user_id: supabaseId,
         target_user_id: recipientId,
-        username,
+        username: _username,
         created_at: new Date().toISOString(),
-      }, { onConflict: 'user_id,target_user_id' });
-    } catch (err) {
-      console.error('sendTypingIndicator error', err);
+      });
+    } catch {
+      // typing indicators are optional; ignore errors
     }
   }, [supabaseId]);
 
-  const sendChannelTyping = useCallback(async (username: string, channelId: string) => {
+  const sendChannelTyping = useCallback(async (_username: string, channelId: string) => {
     if (!supabaseId) return;
     try {
-      await supabase.from('typing_indicators').upsert({
+      await supabase.from('typing_indicators').insert({
         user_id: supabaseId,
         channel_id: channelId,
-        username,
+        username: _username,
         created_at: new Date().toISOString(),
-      }, { onConflict: 'user_id,channel_id' });
-    } catch (err) {
-      console.error('sendChannelTyping error', err);
+      });
+    } catch {
+      // typing indicators are optional; ignore errors
     }
   }, [supabaseId]);
 
@@ -660,8 +660,8 @@ export const useStudexChat = () => {
     if (!supabaseId) return;
     try {
       await supabase.from('typing_indicators').delete().eq('user_id', supabaseId).eq('target_user_id', recipientId);
-    } catch (err) {
-      console.error('stopTyping error', err);
+    } catch {
+      // ignore typing indicator cleanup errors
     }
   }, [supabaseId]);
 
@@ -669,8 +669,8 @@ export const useStudexChat = () => {
     if (!supabaseId) return;
     try {
       await supabase.from('typing_indicators').delete().eq('user_id', supabaseId).eq('channel_id', channelId);
-    } catch (err) {
-      console.error('stopChannelTyping error', err);
+    } catch {
+      // ignore typing indicator cleanup errors
     }
   }, [supabaseId]);
 
@@ -1070,8 +1070,16 @@ export const useStudexChat = () => {
   useEffect(() => {
     if (!supabaseId) return;
     const interval = setInterval(async () => {
-      await supabase.from('profiles').update({ last_seen: new Date().toISOString() }).eq('user_id', supabaseId);
-      await loadOnlineUsers();
+      try {
+        await supabase.from('profiles').update({ last_seen: new Date().toISOString() }).eq('user_id', supabaseId);
+      } catch {
+        // ignore profile update errors when the column/trigger is not yet available
+      }
+      try {
+        await loadOnlineUsers();
+      } catch {
+        // ignore online users load errors
+      }
     }, 30000);
     return () => clearInterval(interval);
   }, [supabaseId, loadOnlineUsers]);

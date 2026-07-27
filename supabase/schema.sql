@@ -340,11 +340,11 @@ UPDATE profiles SET username = generate_username_from_email(email) WHERE usernam
 ALTER TABLE profiles ALTER COLUMN username SET NOT NULL;
 
 CREATE OR REPLACE FUNCTION update_last_seen() RETURNS TRIGGER AS $$
-BEGIN UPDATE profiles SET last_seen = now() WHERE user_id = auth.uid(); RETURN NEW; END;
+BEGIN NEW.last_seen := now(); RETURN NEW; END;
 $$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS update_user_last_seen ON profiles;
-CREATE TRIGGER update_user_last_seen AFTER INSERT OR UPDATE ON profiles FOR EACH ROW EXECUTE FUNCTION update_last_seen();
+CREATE TRIGGER update_user_last_seen BEFORE UPDATE ON profiles FOR EACH ROW EXECUTE FUNCTION update_last_seen();
 
 -- ---------------------------------------------------------------------------
 -- 3. Community access level (migration: 20250216000000_add_community_access_level.sql)
@@ -731,7 +731,9 @@ CREATE TABLE IF NOT EXISTS typing_indicators (
   target_user_id uuid REFERENCES auth.users(id) ON DELETE CASCADE,
   channel_id uuid REFERENCES channels(id) ON DELETE CASCADE,
   username text NOT NULL,
-  created_at timestamptz DEFAULT now()
+  created_at timestamptz DEFAULT now(),
+  UNIQUE(user_id, target_user_id),
+  UNIQUE(user_id, channel_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_channel_members_user_id ON channel_members(user_id);
